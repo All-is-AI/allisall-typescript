@@ -360,14 +360,14 @@ describe("money", () => {
         models: [
           {
             model: "m",
-            input_per_1k: decimal("0.000000123456789"),
-            output_per_1k: 0.25,
+            input_per_million: decimal("0.000123456789"),
+            output_per_million: 0.25,
           },
         ],
       },
     });
     expect(only(sent).text).toBe(
-      '{"models":[{"model":"m","input_per_1k":0.000000123456789,"output_per_1k":0.25}]}',
+      '{"models":[{"model":"m","input_per_million":0.000123456789,"output_per_million":0.25}]}',
     );
   });
 

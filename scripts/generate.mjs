@@ -406,6 +406,36 @@ ${entries}
 `;
 }
 
+/**
+ * Every integer `enum` of a `snapshot_version` member, such as the public
+ * report's. A later version may be served without a new API version, so
+ * each is generated open: its values, or any other number. An integer
+ * `enum` on any other member is refused, so a new one is decided first.
+ */
+export function versionSites(spec) {
+  const sites = new Set();
+  const visit = (node, key, where) => {
+    if (Array.isArray(node)) {
+      node.forEach((n, i) => {
+        visit(n, key, `${where}/${i}`);
+      });
+      return;
+    }
+    if (!isObject(node)) return;
+    if (node.type === "integer" && Array.isArray(node.enum)) {
+      if (key !== "snapshot_version") {
+        throw new Error(
+          `${where} is an integer enum; only snapshot_version may be one`,
+        );
+      }
+      sites.add(node);
+    }
+    for (const [k, v] of Object.entries(node)) visit(v, k, `${where}/${k}`);
+  };
+  visit(spec, "", "#");
+  return sites;
+}
+
 /** Runs openapi-typescript with the SDK's transform hook. */
 async function renderTypes(spec) {
   const defaults = responseDefaults(spec);
@@ -417,7 +447,14 @@ async function renderTypes(spec) {
   const money = spec.components.schemas.Money;
   const instantInput = spec.components.schemas.InstantInput;
   const open = openSites(spec);
+  const versions = versionSites(spec);
   const f = ts.factory;
+  const openNumber = f.createParenthesizedType(
+    f.createIntersectionTypeNode([
+      f.createKeywordTypeNode(ts.SyntaxKind.NumberKeyword),
+      f.createTypeLiteralNode([]),
+    ]),
+  );
   const decimal = f.createTypeReferenceNode("Decimal");
   const openString = f.createParenthesizedType(
     f.createIntersectionTypeNode([
@@ -443,6 +480,14 @@ async function renderTypes(spec) {
       if (schema === money) return decimal;
       if (schema === instantInput) return stringOrDate;
       if (open.has(schema)) return openString;
+      if (versions.has(schema)) {
+        return f.createUnionTypeNode([
+          ...schema.enum.map((v) =>
+            f.createLiteralTypeNode(f.createNumericLiteral(v)),
+          ),
+          openNumber,
+        ]);
+      }
       return undefined;
     },
   });

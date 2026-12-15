@@ -106,6 +106,9 @@ export const EVENT_INPUT_MEMBERS = [
   "cost",
   "tokens_in",
   "tokens_out",
+  "tokens_in_cache_read",
+  "tokens_in_cache_write",
+  "tokens_in_cache_write_long",
   "model",
   "currency",
   "metadata",
@@ -156,10 +159,16 @@ export interface EventInput {
   quantity?: number | null;
   /** In `currency`, or the workspace currency: a `Decimal`, or a finite number. */
   cost?: Decimal | number | null;
-  /** Tokens in. */
+  /** Every input token, cached or not: at least the sum of the three cache counts. */
   tokens_in?: number | null;
   /** Tokens out. */
   tokens_out?: number | null;
+  /** Input tokens read from a prompt cache. Part of `tokens_in`, not added to it. */
+  tokens_in_cache_read?: number | null;
+  /** Input tokens written to the vendor's shorter-lived cache. Part of `tokens_in`, not added to it. */
+  tokens_in_cache_write?: number | null;
+  /** Input tokens written to the vendor's longer-lived cache. Part of `tokens_in`, not added to it. */
+  tokens_in_cache_write_long?: number | null;
   /** The model the agent invoked. */
   model?: string | null;
   /** The currency of `cost`. Absent means the workspace currency. */
@@ -271,6 +280,8 @@ export type CostTargetKind = Schemas["CostTargetKind"];
 export type EventSource = Schemas["EventSource"];
 export type UndefinedReason = Schemas["UndefinedReason"];
 export type DisclosureKind = Schemas["DisclosureKind"];
+export type CostBasis = Schemas["CostBasis"];
+export type UnpriceableReason = Schemas["UnpriceableReason"];
 export type PortfolioExclusionReason = Schemas["PortfolioExclusionReason"];
 export type HealthDirection = Schemas["HealthDirection"];
 export type HealthUnavailable = Schemas["HealthUnavailable"];
@@ -303,8 +314,10 @@ export type CostLineItem = Schemas["CostLineItem"];
 export type CostLineItemCreate = Schemas["CostLineItemCreate"];
 export type CostLineItemPatch = Schemas["CostLineItemPatch"];
 export type ModelRate = Schemas["ModelRate"];
+export type PriceTier = Schemas["PriceTier"];
 export type PriceTable = Schemas["PriceTable"];
 export type ModelRateInput = Schemas["ModelRateInput"];
+export type PriceTierInput = Schemas["PriceTierInput"];
 export type PriceTableSet = Schemas["PriceTableSet"];
 export type Ratios = Schemas["Ratios"];
 export type ValueModelRef = Schemas["ValueModelRef"];
@@ -313,13 +326,18 @@ export type ValueCoverage = Schemas["ValueCoverage"];
 export type ValueResult = Schemas["ValueResult"];
 export type ManualCostLine = Schemas["ManualCostLine"];
 export type TokenCostLine = Schemas["TokenCostLine"];
+export type TokenCostLineV1 = Schemas["TokenCostLineV1"];
 export type AgentCostLine = Schemas["AgentCostLine"];
 export type UnattributedLineItem = Schemas["UnattributedLineItem"];
+export type UnpriceableModel = Schemas["UnpriceableModel"];
 export type CostCoverage = Schemas["CostCoverage"];
+export type CostCoverageV1 = Schemas["CostCoverageV1"];
 export type CostResult = Schemas["CostResult"];
+export type CostResultV1 = Schemas["CostResultV1"];
 export type ClientValue = Schemas["ClientValue"];
 export type ClientCost = Schemas["ClientCost"];
 export type RoiResult = Schemas["RoiResult"];
+export type RoiResultV1 = Schemas["RoiResultV1"];
 export type Anomalies = Schemas["Anomalies"];
 export type AttributedEvent = Schemas["AttributedEvent"];
 export type ClientEventList = Schemas["ClientEventList"];
@@ -331,6 +349,8 @@ export type EventArrivalList = Schemas["EventArrivalList"];
 export type Checklist = Schemas["Checklist"];
 export type ChecklistInput = Schemas["ChecklistInput"];
 export type CalculationSnapshot = Schemas["CalculationSnapshot"];
+export type CalculationSnapshotV1 = Schemas["CalculationSnapshotV1"];
+export type CalculationSnapshotV2 = Schemas["CalculationSnapshotV2"];
 export type Calculation = Schemas["Calculation"];
 export type CalculationSummary = Schemas["CalculationSummary"];
 export type CalculationCreate = Schemas["CalculationCreate"];
@@ -343,6 +363,7 @@ export type ReportPatch = Schemas["ReportPatch"];
 export type PublicReport = Schemas["PublicReport"];
 export type PortfolioClient = Schemas["PortfolioClient"];
 export type Dashboard = Schemas["Dashboard"];
+export type DashboardCostCoverage = Schemas["DashboardCostCoverage"];
 export type Renewal = Schemas["Renewal"];
 export type ApiKey = Schemas["ApiKey"];
 export type ApiKeyWithToken = Schemas["ApiKeyWithToken"];

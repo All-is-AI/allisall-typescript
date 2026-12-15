@@ -189,26 +189,40 @@ describe("encoding a request", () => {
         models: [
           {
             model: "a",
-            input_per_1k: decimal("0.000000001"),
-            output_per_1k: 2,
+            input_per_million: decimal("0.000001"),
+            output_per_million: 2,
+            cache_read_per_million: decimal("0.10"),
+            tiers: [
+              {
+                prompt_tokens_over: 100000,
+                input_per_million: decimal("0.5"),
+                output_per_million: 3,
+                cache_read_per_million: decimal("0.050"),
+              },
+            ],
           },
-          { model: "b", input_per_1k: decimal("0.1"), output_per_1k: null },
+          {
+            model: "b",
+            input_per_million: decimal("0.1"),
+            output_per_million: null,
+            cache_write_per_million: null,
+          },
         ],
       },
       OPERATIONS.setPriceTable.requestMoney,
     );
     expect(text).toBe(
-      '{"models":[{"model":"a","input_per_1k":0.000000001,"output_per_1k":2},{"model":"b","input_per_1k":0.1,"output_per_1k":null}]}',
+      '{"models":[{"model":"a","input_per_million":0.000001,"output_per_million":2,"cache_read_per_million":0.10,"tiers":[{"prompt_tokens_over":100000,"input_per_million":0.5,"output_per_million":3,"cache_read_per_million":0.050}]},{"model":"b","input_per_million":0.1,"output_per_million":null,"cache_write_per_million":null}]}',
     );
   });
 
   it("sends back what a response decoded, with the same digits", () => {
     const read = decodeJson(
-      `{"models":[{"model":"a","input_per_1k":1e-7,"output_per_1k":0.30}]}`,
+      `{"models":[{"model":"a","input_per_million":1e-7,"output_per_million":0.30,"cache_read_per_million":null,"cache_write_per_million":0.0375,"cache_write_long_per_million":null,"tiers":[{"prompt_tokens_over":200000,"input_per_million":6E0,"output_per_million":22.50,"cache_read_per_million":null,"cache_write_per_million":7.50,"cache_write_long_per_million":null}]}]}`,
       OPERATIONS.getPriceTable.responseMoney,
     );
     expect(encodeJson(read, OPERATIONS.setPriceTable.requestMoney)).toBe(
-      '{"models":[{"model":"a","input_per_1k":0.0000001,"output_per_1k":0.30}]}',
+      '{"models":[{"model":"a","input_per_million":0.0000001,"output_per_million":0.30,"cache_read_per_million":null,"cache_write_per_million":0.0375,"cache_write_long_per_million":null,"tiers":[{"prompt_tokens_over":200000,"input_per_million":6,"output_per_million":22.50,"cache_read_per_million":null,"cache_write_per_million":7.50,"cache_write_long_per_million":null}]}]}',
     );
   });
 

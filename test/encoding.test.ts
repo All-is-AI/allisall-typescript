@@ -63,17 +63,36 @@ describe("encoding", () => {
     expect(err).toBeInstanceOf(TypeError);
   });
 
-  it.each(["quantity", "cost", "tokens_in", "tokens_out"] as const)(
-    "refuses a non-finite %s before sending",
-    async (name) => {
-      expect(await refused(event(1, { [name]: Number.NaN }))).toBeInstanceOf(
-        TypeError,
-      );
-      expect(
-        await refused(event(1, { [name]: Number.POSITIVE_INFINITY })),
-      ).toBeInstanceOf(TypeError);
-    },
-  );
+  it.each([
+    "quantity",
+    "cost",
+    "tokens_in",
+    "tokens_out",
+    "tokens_in_cache_read",
+    "tokens_in_cache_write",
+    "tokens_in_cache_write_long",
+  ] as const)("refuses a non-finite %s before sending", async (name) => {
+    expect(await refused(event(1, { [name]: Number.NaN }))).toBeInstanceOf(
+      TypeError,
+    );
+    expect(
+      await refused(event(1, { [name]: Number.POSITIVE_INFINITY })),
+    ).toBeInstanceOf(TypeError);
+  });
+
+  it("sends the three cache counts as given, even over tokens_in: the API judges them", async () => {
+    const text = await sent(
+      event(0, {
+        tokens_in: 10,
+        tokens_in_cache_read: 8,
+        tokens_in_cache_write: 4,
+        tokens_in_cache_write_long: 0,
+      }),
+    );
+    expect(text).toContain(
+      '"tokens_in":10,"tokens_in_cache_read":8,"tokens_in_cache_write":4,"tokens_in_cache_write_long":0',
+    );
+  });
 
   it("refuses an invalid Date before sending", async () => {
     const err = await refused(event(1, { timestamp: new Date("not a date") }));

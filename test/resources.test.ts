@@ -483,15 +483,15 @@ const ROWS: readonly Row[] = [
           models: [
             {
               model: "m-1",
-              input_per_1k: decimal("0.000150000"),
-              output_per_1k: 0.0006,
+              input_per_million: decimal("0.150000"),
+              output_per_million: 0.6,
             },
           ],
         },
         o,
       ),
     sent: "/v1/price-table",
-    body: '{"models":[{"model":"m-1","input_per_1k":0.000150000,"output_per_1k":0.0006}]}',
+    body: '{"models":[{"model":"m-1","input_per_million":0.150000,"output_per_million":0.6}]}',
   },
   // analytics
   {
@@ -1839,3 +1839,102 @@ function seam(config: TransportConfig): void {
   void call(config, "getHealth", {});
 }
 void seam;
+
+// ---- Token pricing: snapshot versions and the open sets ----
+
+function raw(text: string): Response {
+  return new Response(text, {
+    status: 200,
+    headers: { "Content-Type": "application/json" },
+  });
+}
+
+describe("calculations.get", () => {
+  it("decodes each snapshot version's rates exactly, and narrows on snapshot_version", async () => {
+    const v1 =
+      '{"id":"calc-1","snapshot":{"snapshot_version":1,"cost":{"token_lines":[{"model":"m","in_rate":0.000000123456789,"out_rate":0.0006,"total":1.5}]}}}';
+    const v2 =
+      '{"id":"calc-2","snapshot":{"snapshot_version":2,"cost":{"token_lines":[{"model":"m","prompt_tokens_over":200000,"input_per_million":0.123456,"output_per_million":0.60,"cache_read_per_million":null,"cache_write_per_million":0.000001,"cache_write_long_per_million":null,"total":1.5}]}}}';
+    const { fetch } = recorder([() => raw(v1), () => raw(v2)]);
+    const c = client(fetch);
+    const rates: unknown[] = [];
+    for (const id of ["calc-1", "calc-2"]) {
+      const { snapshot } = await c.calculations.get(id);
+      expect(snapshot.cost.token_lines[0]?.total).toBe("1.5");
+      if (snapshot.snapshot_version === 1) {
+        const v1Line = snapshot.cost.token_lines[0];
+        rates.push(v1Line?.in_rate, v1Line?.out_rate);
+      } else {
+        const v2Line = snapshot.cost.token_lines[0];
+        rates.push(
+          v2Line?.input_per_million,
+          v2Line?.output_per_million,
+          v2Line?.cache_read_per_million,
+          v2Line?.cache_write_per_million,
+        );
+      }
+    }
+    expect(rates).toEqual([
+      "0.000000123456789",
+      "0.0006",
+      "0.123456",
+      "0.60",
+      null,
+      "0.000001",
+    ]);
+  });
+});
+
+describe("a calculation of a later snapshot version", () => {
+  it("is returned as received, without an error", async () => {
+    const later =
+      '{"id":"calc-3","snapshot":{"snapshot_version":3,"cost":{"total":0.12345678901234567890,"hours_by_band":[{"band":1,"hours":2.5}]}}}';
+    const { fetch } = recorder([() => raw(later)]);
+    const calculation = await client(fetch).calculations.get("calc-3");
+    const snapshot: unknown = calculation.snapshot;
+    expect(snapshot).toEqual({
+      snapshot_version: 3,
+      // A member at a Money path of version 1 or 2 decodes as a Decimal;
+      // any other number stays a number.
+      cost: {
+        total: "0.12345678901234567890",
+        hours_by_band: [{ band: 1, hours: 2.5 }],
+      },
+    });
+  });
+});
+
+describe("the open sets of token pricing", () => {
+  it("keep a cost_basis the SDK does not list, on the events list", async () => {
+    const { fetch } = recorder([
+      () =>
+        json(200, {
+          data: [{ id: "e-1", cost: null, cost_basis: "a_basis_added_later" }],
+          has_more: false,
+          next_cursor: null,
+        }),
+    ]);
+    const page = await client(fetch).events.list();
+    expect(page.data[0]?.cost_basis).toBe("a_basis_added_later");
+  });
+
+  it("keep an unpriceable reason the SDK does not list, on a client's cost", async () => {
+    const { fetch } = recorder([
+      () =>
+        json(200, {
+          coverage: {
+            unpriceable_models: [
+              { model: "m", events: 3, reason: "a_reason_added_later" },
+            ],
+          },
+        }),
+    ]);
+    const cost = await client(fetch).analytics.getCostForClient(ID, {
+      from: "2026-11-01",
+      to: "2026-11-30",
+    });
+    expect(cost.coverage.unpriceable_models[0]?.reason).toBe(
+      "a_reason_added_later",
+    );
+  });
+});

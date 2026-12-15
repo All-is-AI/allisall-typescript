@@ -4,18 +4,33 @@ import { Allisall, ApiError, decimal } from "@allisall/sdk";
 const client = new Allisall();
 
 try {
-  // The models replace the whole price table.
+  // The models replace the whole price table. Rates are per million tokens.
   const table = await client.cost.setPriceTable({
     models: [
       {
-        model: "claude-sonnet",
-        input_per_1k: decimal("0.45"),
-        output_per_1k: decimal("2.25"),
+        model: "claude-haiku-5-5",
+        input_per_million: decimal("0.1"),
+        output_per_million: decimal("0.5"),
+        cache_read_per_million: decimal("0.01"),
+        cache_write_per_million: decimal("0.125"),
+        cache_write_long_per_million: decimal("0.2"),
+        // An event over 100,000 input tokens is priced at the tier's rates.
+        tiers: [
+          {
+            prompt_tokens_over: 100000,
+            input_per_million: decimal("0.5"),
+            output_per_million: decimal("2.5"),
+            cache_read_per_million: decimal("0.05"),
+            cache_write_per_million: decimal("0.625"),
+            cache_write_long_per_million: decimal("1"),
+          },
+        ],
       },
       {
+        // A model without cache rates or tiers leaves them out.
         model: "gpt-4o",
-        input_per_1k: decimal("0.375"),
-        output_per_1k: decimal("1.5"),
+        input_per_million: decimal("2.5"),
+        output_per_million: decimal("10"),
       },
     ],
   });

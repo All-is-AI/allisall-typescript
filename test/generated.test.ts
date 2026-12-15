@@ -19,10 +19,13 @@ import {
 import type {
   Agent,
   ApiKey,
+  AttributedEvent,
   Calculation,
+  CalculationSnapshot,
   Client,
   ClientEventList,
   ClientStatus,
+  CostBasis,
   CostLineItem,
   ErrorCode,
   EventCategory,
@@ -36,6 +39,9 @@ import type {
   OnboardingStepProgress,
   PeriodInput,
   Problem,
+  PublicReport,
+  UnpriceableModel,
+  UnpriceableReason,
   ValueResult,
 } from "../src/index.js";
 import type { MoneyInput } from "../src/money.js";
@@ -207,6 +213,22 @@ describe.skipIf(spec === null)("the committed generated files", () => {
       "src/generated/openapi.ts",
       "src/generated/operations.ts",
     ]);
+  });
+});
+
+describe.skipIf(spec === null)("an integer enum", () => {
+  it("is generated open on snapshot_version, and refused on any other member", async () => {
+    expect(committed("src/generated/openapi.ts")).toContain(
+      "snapshot_version: 1 | 2 | (number & {});",
+    );
+    const mutated = structuredClone(spec);
+    const total = member(mutated, "ClientEventList", "total");
+    for (const key of Object.keys(total)) delete total[key];
+    Object.assign(total, { type: "integer", enum: [1, 2] });
+    const generate = await loadGenerator();
+    await expect(generate(stringify(mutated))).rejects.toThrow(
+      /ClientEventList\/properties\/total is an integer enum/,
+    );
   });
 });
 
@@ -462,7 +484,7 @@ describe.skipIf(spec === null)(
       }
     });
 
-    it("lists every Money path of each request and response, 195 and 6 in all", () => {
+    it("lists every Money path of each request and response, 242 and 14 in all", () => {
       let requests = 0;
       let responses = 0;
       let withResponseMoney = 0;
@@ -480,8 +502,8 @@ describe.skipIf(spec === null)(
         if (walkedResponse.size > 0) withResponseMoney++;
       }
       expect({ requests, responses, withResponseMoney }).toEqual({
-        requests: 6,
-        responses: 195,
+        requests: 14,
+        responses: 242,
         withResponseMoney: 31,
       });
     });
@@ -545,10 +567,10 @@ function countOpenSites(doc: Json): number {
 }
 
 describe.skipIf(spec === null)("the open sets of values", () => {
-  it("are 35 in the document, the seven error-code sites among them, and each is generated open", () => {
-    expect(countOpenSites(spec)).toBe(35);
+  it("are 37 in the document, the seven error-code sites among them, and each is generated open", () => {
+    expect(countOpenSites(spec)).toBe(37);
     const generated = committed("src/generated/openapi.ts");
-    expect(generated.match(/\| \(string & \{\}\)/g)).toHaveLength(35);
+    expect(generated.match(/\| \(string & \{\}\)/g)).toHaveLength(37);
     // The guided setup's two: a step's step, and the current step.
     const onboardingSites = generated.match(
       /\["OnboardingStep"\] \| \(string & \{\}\)/g,
@@ -572,7 +594,14 @@ const openProblemCode: Schemas["Problem"]["code"] = unlisted;
 const openRowCode: Schemas["IngestRowError"]["code"] = unlisted;
 const openStep: OnboardingStepProgress["step"] = unlisted;
 const openCurrentStep: Onboarding["current_step"] = unlisted;
+const openCostBasis: AttributedEvent["cost_basis"] = unlisted;
+// A later snapshot version: the public report's version admits any number.
+const laterPublicVersion: PublicReport["snapshot"]["snapshot_version"] = 3;
+void laterPublicVersion;
+const openUnpriceable: UnpriceableModel["reason"] = unlisted;
 void [
+  openCostBasis,
+  openUnpriceable,
   openStep,
   openCurrentStep,
   openClient,
@@ -586,6 +615,12 @@ void [
 // @ts-expect-error The enum itself stays closed: only a site that reads it is open.
 const closedStatus: ClientStatus = unlisted;
 void closedStatus;
+// @ts-expect-error The cost basis enum itself stays closed.
+const closedBasis: CostBasis = unlisted;
+void closedBasis;
+// @ts-expect-error The unpriceable reason enum itself stays closed.
+const closedReason: UnpriceableReason = unlisted;
+void closedReason;
 // @ts-expect-error A request names only the listed steps.
 const closedSkip: OnboardingSkippedStepsSet["steps"][number] = unlisted;
 void closedSkip;
@@ -617,6 +652,22 @@ assertType<
 >();
 const defaultsLeftOut: Schemas["ImportMapping"] = {};
 void defaultsLeftOut;
+
+// A snapshot narrows on snapshot_version: version 1 holds rates per 1,000
+// tokens, version 2 rates per million and the coverage partition.
+function firstRates(snapshot: CalculationSnapshot): Decimal | undefined {
+  if (snapshot.snapshot_version === 1) {
+    // @ts-expect-error Version 1 has no rate per million.
+    void snapshot.cost.token_lines[0]?.input_per_million;
+    return snapshot.cost.token_lines[0]?.in_rate;
+  }
+  assertType<Equal<typeof snapshot.snapshot_version, 2>>();
+  // @ts-expect-error Version 2 has no rate per 1,000.
+  void snapshot.cost.token_lines[0]?.in_rate;
+  void snapshot.cost.coverage.untokened_events;
+  return snapshot.cost.token_lines[0]?.input_per_million;
+}
+void firstRates;
 
 // ---- The seven kept names against the generated types ----
 
@@ -715,10 +766,10 @@ function publicNames(): PublicNames {
 describe.skipIf(spec === null)("the public type names", () => {
   it("are every schema less the scalars, the internal three and the three no SDK exposes, each an alias of its own schema but the kept seven and ImportUpload", () => {
     const all = Object.keys(schemas(spec));
-    expect(all).toHaveLength(145);
+    expect(all).toHaveLength(157);
     const excluded = new Set([...SCALARS, ...INTERNAL, ...OWN, ...NOT_EXPOSED]);
     const aliased = all.filter((n) => !excluded.has(n) && !KEPT.includes(n));
-    expect(aliased).toHaveLength(120);
+    expect(aliased).toHaveLength(132);
     expect(aliased).toEqual(
       expect.arrayContaining([
         "Workspace",

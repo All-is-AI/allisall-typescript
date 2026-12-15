@@ -1102,6 +1102,18 @@ export interface components {
      */
     EventCategory: "session" | "task" | "model" | "outcome" | "exception";
     /**
+     * @description How an event's cost was, or would be, reached. `sent`: the event carries its own `cost`. `price_table`: a model event the price table values from its tokens. `model_not_priced`: a model event with token counts whose model the price table does not price. `cache_rate_missing`: a model event with a cache count whose rates leave that count's rate unset. `no_model`: a model event with token counts and no `model`. `no_tokens`: a model event with no `cost` and no token counts. `outside_model`: an event outside the `model` category that carries a `cost` or token counts, which never count toward cost.
+     * @enum {string}
+     */
+    CostBasis:
+      | "sent"
+      | "price_table"
+      | "model_not_priced"
+      | "cache_rate_missing"
+      | "no_model"
+      | "no_tokens"
+      | "outside_model";
+    /**
      * @description A calculation's position in its lifecycle: `draft` → `validated` → `published`; `validated` → `draft` on reopen. Publication is terminal.
      * @enum {string}
      */
@@ -1147,7 +1159,7 @@ export interface components {
      */
     UndefinedReason: "no_value_model" | "zero_cost" | "no_counted_clients";
     /**
-     * @description A coverage finding on a report. Each kind appears at most once per report. `no_value_model` means the client had no value model for the period. It replaces every other finding about value, so `empty`, `unpriced`, `key_unset`, `unmatched`, `unattributable` and `precedes` never appear beside it. `facts` per kind: `no_value_model` `{}`; `empty` `{}`; `unpriced` `{outcome_types: [{outcome_type, quantity}], outcome_types_omitted}`, at most 100 outcome types by quantity, largest first, with `outcome_types_omitted` counting the rest, which a report composed before the count existed lacks; `key_unset` `{}`; `unmatched` `{keys}`; `unattributable` `{events}`; `precedes` `{}`; `unpriceable` `{models}`; `uncosted` `{events}`; `token_valued` `{events}`; `unattributed` `{line_items}`; `partial` `{line_items}`; `truncated` `{prorated_through}`.
+     * @description A coverage finding on a report. Each kind appears at most once per report. `no_value_model` means the client had no value model for the period. It replaces every other finding about value, so `empty`, `unpriced`, `key_unset`, `unmatched`, `unattributable` and `precedes` never appear beside it. `facts` per kind: `no_value_model` `{}`; `empty` `{}`; `unpriced` `{outcome_types: [{outcome_type, quantity}], outcome_types_omitted}`, at most 100 outcome types by quantity, largest first, with `outcome_types_omitted` counting the rest, which a report composed before the count existed lacks; `key_unset` `{}`; `unmatched` `{keys}`; `unattributable` `{events}`; `precedes` `{}`; `unpriceable` `{models}`; `uncosted` `{events}`; `token_valued` `{events}`; `outside_model` `{events}`; `unattributed` `{line_items}`; `partial` `{line_items}`; `truncated` `{prorated_through}`. `uncosted` counts the model events with no cost and either no token counts or no model; a report composed from a calculation whose snapshot is at `snapshot_version` 1 never lists it. `outside_model` counts the events of another category that carry a cost or token counts, which never count toward cost; it starts excluded, and a version 1 snapshot never lists it.
      * @enum {string}
      */
     DisclosureKind:
@@ -1163,7 +1175,8 @@ export interface components {
       | "token_valued"
       | "unattributed"
       | "partial"
-      | "truncated";
+      | "truncated"
+      | "outside_model";
     /**
      * @description Why a client is not counted in the dashboard totals. `not_published_this_period`: it has published, but not for this month. `never_published`: no published calculation for any period. `published_off_grid`: a published calculation overlaps the month without equalling it. `no_value_model` and `zero_cost`: the published figure has no ratio.
      * @enum {string}
@@ -1595,28 +1608,75 @@ export interface components {
       /** @description Inclusive; not before `start_date`. `null` makes the charge open-ended; `""` is refused with `invalid_format`. */
       end_date?: components["schemas"]["DateInput"] | null;
     };
-    /** @description One model's token prices. */
+    /** @description One model's token prices per million tokens. An event of this model is priced at the base rates here, or at the rates of the tier its `tokens_in` falls in. */
     ModelRate: {
       /** @description The model name events carry in `model`. Matched case-insensitively, after trimming. */
       model: string;
-      /** @description The price of 1,000 input tokens, with at most 9 decimal places. */
-      input_per_1k: components["schemas"]["Money"];
-      /** @description The price of 1,000 output tokens, with at most 9 decimal places. */
-      output_per_1k: components["schemas"]["Money"];
+      /** @description The price of a million uncached input tokens: `tokens_in` less its three cache counts. */
+      input_per_million: components["schemas"]["Money"];
+      /** @description The price of a million output tokens. */
+      output_per_million: components["schemas"]["Money"];
+      /** @description The price of a million input tokens read from a prompt cache, or `null` when unset. */
+      cache_read_per_million: components["schemas"]["Money"] | null;
+      /** @description The price of a million input tokens written to the vendor's shorter-lived cache, or `null` when unset. */
+      cache_write_per_million: components["schemas"]["Money"] | null;
+      /** @description The price of a million input tokens written to the vendor's longer-lived cache, or `null` when unset. */
+      cache_write_long_per_million: components["schemas"]["Money"] | null;
+      /** @description Prompt-length tiers, ascending by `prompt_tokens_over`. `[]` when the model is priced the same at every prompt length. */
+      tiers: components["schemas"]["PriceTier"][];
     };
-    /** @description The workspace's token prices for valuing model events that carry tokens and no cost. */
+    /** @description A prompt-length tier's prices per million tokens, replacing every base rate. */
+    PriceTier: {
+      /** @description The tier applies to an event whose `tokens_in` is greater than this. Of the tiers that apply, the one with the largest threshold prices the whole event, output included. */
+      prompt_tokens_over: number;
+      /** @description The price of a million uncached input tokens: `tokens_in` less its three cache counts. */
+      input_per_million: components["schemas"]["Money"];
+      /** @description The price of a million output tokens. */
+      output_per_million: components["schemas"]["Money"];
+      /** @description The price of a million input tokens read from a prompt cache, or `null` when unset. */
+      cache_read_per_million: components["schemas"]["Money"] | null;
+      /** @description The price of a million input tokens written to the vendor's shorter-lived cache, or `null` when unset. */
+      cache_write_per_million: components["schemas"]["Money"] | null;
+      /** @description The price of a million input tokens written to the vendor's longer-lived cache, or `null` when unset. */
+      cache_write_long_per_million: components["schemas"]["Money"] | null;
+    };
+    /** @description The workspace's token prices for valuing model events that carry tokens and no cost. Every rate is per million tokens. A rate is not money: cost computed from a rate is money, rounded to the currency's minor units. */
     PriceTable: {
       currency: components["schemas"]["Currency"];
       /** @description At most 200. Ascending by `model`, compared case-insensitively. */
       models: components["schemas"]["ModelRate"][];
     };
+    /** @description One model's prices per million tokens. A tier states every rate the base rates state, and no cache rate the base rates leave unset. */
     ModelRateInput: {
       /** @description 1 to 200 characters. A name blank after trimming is refused with `required`, and one holding U+0000 with `invalid_format`. Unique within the table after trimming and lower-casing: a name equal to an earlier entry's is refused with `duplicate` at the later entry. Stored as sent. */
       model: string;
-      /** @description The price of 1,000 input tokens. At least 0 and below 100,000,000, with at most 9 decimal places; more is refused with `too_precise`, never rounded. A rate is not money: $0.000001 per million tokens is 0.000000001 per 1,000. Money computed from a rate keeps 6 decimal places, as an event's `cost` does. */
-      input_per_1k: components["schemas"]["Money"];
-      /** @description The price of 1,000 output tokens. At least 0 and below 100,000,000, with at most 9 decimal places; more is refused with `too_precise`, never rounded. A rate is not money: $0.000001 per million tokens is 0.000000001 per 1,000. Money computed from a rate keeps 6 decimal places, as an event's `cost` does. */
-      output_per_1k: components["schemas"]["Money"];
+      /** @description The price of a million uncached input tokens: `tokens_in` less its three cache counts. At least 0 and below 100,000,000, with at most 6 decimal places; more is refused with `too_precise`, never rounded. */
+      input_per_million: components["schemas"]["Money"];
+      /** @description The price of a million output tokens. At least 0 and below 100,000,000, with at most 6 decimal places; more is refused with `too_precise`, never rounded. */
+      output_per_million: components["schemas"]["Money"];
+      /** @description The price of a million input tokens read from a prompt cache. At least 0 and below 100,000,000, with at most 6 decimal places; more is refused with `too_precise`, never rounded. Optional: absent or `null` leaves it unset, and an event that needs it is not valued. */
+      cache_read_per_million?: components["schemas"]["Money"] | null;
+      /** @description The price of a million input tokens written to the vendor's shorter-lived cache. At least 0 and below 100,000,000, with at most 6 decimal places; more is refused with `too_precise`, never rounded. Optional: absent or `null` leaves it unset, and an event that needs it is not valued. */
+      cache_write_per_million?: components["schemas"]["Money"] | null;
+      /** @description The price of a million input tokens written to the vendor's longer-lived cache. At least 0 and below 100,000,000, with at most 6 decimal places; more is refused with `too_precise`, never rounded. Optional: absent or `null` leaves it unset, and an event that needs it is not valued. */
+      cache_write_long_per_million?: components["schemas"]["Money"] | null;
+      /** @description Optional prompt-length tiers, at most 4; absent or `null` means none. A longer list is refused at its fifth entry with one `too_many` at the list. `prompt_tokens_over` must ascend: a threshold equal to the tier before it is refused with `duplicate`, and one below it with `out_of_range`. */
+      tiers?: components["schemas"]["PriceTierInput"][] | null;
+    };
+    /** @description A prompt-length tier, replacing every base rate for an event over its threshold. */
+    PriceTierInput: {
+      /** @description The tier applies to an event whose `tokens_in` is greater than this. At least 1; absent or `null` is refused with `required`. */
+      prompt_tokens_over: number;
+      /** @description The price of a million uncached input tokens: `tokens_in` less its three cache counts. At least 0 and below 100,000,000, with at most 6 decimal places; more is refused with `too_precise`, never rounded. */
+      input_per_million: components["schemas"]["Money"];
+      /** @description The price of a million output tokens. At least 0 and below 100,000,000, with at most 6 decimal places; more is refused with `too_precise`, never rounded. */
+      output_per_million: components["schemas"]["Money"];
+      /** @description The price of a million input tokens read from a prompt cache. At least 0 and below 100,000,000, with at most 6 decimal places; more is refused with `too_precise`, never rounded. The API checks it against the model's base rates. When they state this rate, the tier must too: absent or `null` is refused with `required`. When they do not, it must be absent or `null`: a number is refused with `invalid_value`. */
+      cache_read_per_million?: components["schemas"]["Money"] | null;
+      /** @description The price of a million input tokens written to the vendor's shorter-lived cache. At least 0 and below 100,000,000, with at most 6 decimal places; more is refused with `too_precise`, never rounded. The API checks it against the model's base rates. When they state this rate, the tier must too: absent or `null` is refused with `required`. When they do not, it must be absent or `null`: a number is refused with `invalid_value`. */
+      cache_write_per_million?: components["schemas"]["Money"] | null;
+      /** @description The price of a million input tokens written to the vendor's longer-lived cache. At least 0 and below 100,000,000, with at most 6 decimal places; more is refused with `too_precise`, never rounded. The API checks it against the model's base rates. When they state this rate, the tier must too: absent or `null` is refused with `required`. When they do not, it must be absent or `null`: a number is refused with `invalid_value`. */
+      cache_write_long_per_million?: components["schemas"]["Money"] | null;
     };
     PriceTableSet: {
       /** @description Optional, so a caller can `PUT` back the table it read. It cannot change the currency: when sent it must equal the workspace currency, or the request is refused with `400` `validation_failed` and the field code `currency_mismatch` at `/currency`. */
@@ -1692,8 +1752,36 @@ export interface components {
       /** @description The prorated amount for the period. */
       total: components["schemas"]["Money"];
     };
-    /** @description Model events valued from their tokens at the price table. */
+    /** @description Model events of one model valued from their tokens at one band of the price table: its base rates, or one prompt-length tier. Each count is summed over the events, and each rate is the one applied, so the line's total can be checked by hand. */
     TokenCostLine: {
+      model: string;
+      /** @description The threshold of the price tier that priced these events, or `null` for the base rates. */
+      prompt_tokens_over: number | null;
+      events: number;
+      /** @description Every input token summed, the cache counts included. */
+      tokens_in: number;
+      /** @description The cache reads summed, each part of `tokens_in`. */
+      tokens_in_cache_read: number;
+      /** @description The shorter-lived cache writes summed, each part of `tokens_in`. */
+      tokens_in_cache_write: number;
+      /** @description The longer-lived cache writes summed, each part of `tokens_in`. */
+      tokens_in_cache_write_long: number;
+      tokens_out: number;
+      /** @description The price of a million uncached input tokens applied. */
+      input_per_million: components["schemas"]["Money"];
+      /** @description The price of a million output tokens applied. */
+      output_per_million: components["schemas"]["Money"];
+      /** @description The price of a million cache reads applied, or `null` when unset. */
+      cache_read_per_million: components["schemas"]["Money"] | null;
+      /** @description The price of a million shorter-lived cache writes applied, or `null` when unset. */
+      cache_write_per_million: components["schemas"]["Money"] | null;
+      /** @description The price of a million longer-lived cache writes applied, or `null` when unset. */
+      cache_write_long_per_million: components["schemas"]["Money"] | null;
+      /** @description `((tokens_in − the three cache counts) × input_per_million + each cache count × its rate + tokens_out × output_per_million) / 1,000,000`, rounded to the currency's minor units. A cache count of 0 adds nothing, whether its rate is set or not. */
+      total: components["schemas"]["Money"];
+    };
+    /** @description Model events valued from their tokens at the price table, one line per model, as a calculation stored before `snapshot_version` 2 holds it. Its rates are per 1,000 tokens. */
+    TokenCostLineV1: {
       model: string;
       events: number;
       tokens_in: number;
@@ -1720,8 +1808,51 @@ export interface components {
       agent_id: components["schemas"]["Uuid"];
       agent_name: string;
     };
-    /** @description Every way cost could be missing from the total. */
+    /** @description A model whose events the price table could not value, for one reason. */
+    UnpriceableModel: {
+      model: string;
+      events: number;
+      reason: components["schemas"]["UnpriceableReason"] | (string & {});
+    };
+    /**
+     * @description Why the price table could not value an event. `model_not_priced`: no entry matches its model. `cache_rate_missing`: the event has a cache count above 0, and the rates that price it leave that count's rate unset.
+     * @enum {string}
+     */
+    UnpriceableReason: "model_not_priced" | "cache_rate_missing";
+    /** @description Every way cost could be missing from the total. The attributed model events are partitioned: each is in exactly one of `billed_events`, `untokened_events`, `no_model_events`, `unpriceable_events` and `token_valued_events`. Billed is tested first, then no token counts (`untokened_events`), then no model (`no_model_events`), then the price table (`unpriceable_events`, else `token_valued_events`). The five sum to `model_events`. */
     CostCoverage: {
+      /** @description The model events attributed to the client in the period. */
+      model_events: number;
+      /** @description Model events that carry their own `cost`, which always wins over the price table. */
+      billed_events: number;
+      /** @description Model events with no `cost` valued from their token counts at the price table. Their cost is an estimate. */
+      token_valued_events: number;
+      /** @description Model events with no `cost` and with token counts that the price table could not value: it holds no entry for their model, or the entry lacks a cache rate their counts need. They add nothing to the cost. Counts every one, listed in `unpriceable_models` or not. */
+      unpriceable_events: number;
+      /** @description The unpriceable events by model, one entry per model with the reason its events could not be valued. By event count, largest first, then by model compared by Unicode code point, then by reason. At most 100: `unpriceable_models_omitted` counts the rest. */
+      unpriceable_models: components["schemas"]["UnpriceableModel"][];
+      /** @description How many entries `unpriceable_models` leaves out, `0` when it lists every one. */
+      unpriceable_models_omitted: number;
+      /** @description Model events with no `cost`, with token counts, and with no `model`. They add nothing to the cost. */
+      no_model_events: number;
+      /** @description Model events with no `cost` and no token counts: `tokens_in` and `tokens_out` both `null`. They add nothing to the cost. */
+      untokened_events: number;
+      /** @description Events of another category attributed to the client that carry a `cost` or token counts. Only `model` events count toward cost, so these add nothing to it. Not part of `model_events`. */
+      outside_model_events: number;
+      /** @description By label compared by Unicode code point, then by `id`. At most 100: `unattributed_line_items_omitted` counts the rest. */
+      unattributed_line_items: components["schemas"]["UnattributedLineItem"][];
+      /** @description How many unattributed line items `unattributed_line_items` leaves out, `0` when it lists every one. */
+      unattributed_line_items_omitted: number;
+      /** @description Line items covering only part of the period, by `total`, largest first, then by `id`. At most 100: `partially_covered_line_items_omitted` counts the rest. */
+      partially_covered_line_items: components["schemas"]["ManualCostLine"][];
+      /** @description How many partly covering line items `partially_covered_line_items` leaves out, `0` when it lists every one. */
+      partially_covered_line_items_omitted: number;
+      prorated_through: components["schemas"]["Date"];
+      /** @description Whether proration stopped before the end of the period because the period has not ended. */
+      period_truncated: boolean;
+    };
+    /** @description Every way cost could be missing from the total, as a calculation stored before `snapshot_version` 2 records it. */
+    CostCoverageV1: {
       /** @description Model events with no `cost`. */
       uncosted_model_events: number;
       /** @description Models on uncosted events that the price table does not price, by event count, largest first, then by model compared by Unicode code point. At most 100: `unpriceable_models_omitted` counts the rest. */
@@ -1758,13 +1889,34 @@ export interface components {
       manual_lines: components["schemas"]["ManualCostLine"][];
       /** @description How many line items `manual_lines` leaves out, `0` when it lists every one. */
       manual_lines_omitted: number;
-      /** @description One line for each model the price table prices, so at most 200, as the price table holds at most 200 models. By `total`, largest first, then by model compared by Unicode code point. */
+      /** @description One line for each model and band that valued an event: a model's base rates and each of its tiers are separate lines. At most 1,000, as the price table holds at most 200 models of at most five bands. By model compared case-insensitively, then by Unicode code point, then by `prompt_tokens_over`, the base rates first. */
       token_lines: components["schemas"]["TokenCostLine"][];
       /** @description Cost per agent, by `total`, largest first, then by `agent_id`. At most 100: `agent_lines_omitted` counts the rest. */
       agent_lines: components["schemas"]["AgentCostLine"][];
       /** @description How many agents `agent_lines` leaves out, `0` when it lists every one. */
       agent_lines_omitted: number;
       coverage: components["schemas"]["CostCoverage"];
+    };
+    /** @description A cost computation, as a calculation stored before `snapshot_version` 2 holds it. */
+    CostResultV1: {
+      /** @description The sum of event `cost`. */
+      pass_through: components["schemas"]["Money"];
+      /** @description Uncosted model events valued at the price table. */
+      token_valued: components["schemas"]["Money"];
+      /** @description Cost line items, prorated. The sum covers every line item, listed or not. */
+      manual: components["schemas"]["Money"];
+      total: components["schemas"]["Money"];
+      /** @description The cost line items reaching the client in the period, by `total`, largest first, then by `id`. At most 100: `manual_lines_omitted` counts the rest. */
+      manual_lines: components["schemas"]["ManualCostLine"][];
+      /** @description How many line items `manual_lines` leaves out, `0` when it lists every one. */
+      manual_lines_omitted: number;
+      /** @description One line for each model the price table prices, so at most 200, as the price table holds at most 200 models. By `total`, largest first, then by model compared by Unicode code point. */
+      token_lines: components["schemas"]["TokenCostLineV1"][];
+      /** @description Cost per agent, by `total`, largest first, then by `agent_id`. At most 100: `agent_lines_omitted` counts the rest. */
+      agent_lines: components["schemas"]["AgentCostLine"][];
+      /** @description How many agents `agent_lines` leaves out, `0` when it lists every one. */
+      agent_lines_omitted: number;
+      coverage: components["schemas"]["CostCoverageV1"];
     };
     /** @description A client's value over a period. */
     ClientValue: {
@@ -1789,6 +1941,16 @@ export interface components {
       ratios: components["schemas"]["Ratios"];
       value: components["schemas"]["ValueResult"];
       cost: components["schemas"]["CostResult"];
+    };
+    /** @description A client's ROI over a period, as a calculation stored before `snapshot_version` 2 holds it. */
+    RoiResultV1: {
+      client_id: components["schemas"]["Uuid"];
+      currency: components["schemas"]["Currency"];
+      minor_units: components["schemas"]["MinorUnits"];
+      period: components["schemas"]["Period"];
+      ratios: components["schemas"]["Ratios"];
+      value: components["schemas"]["ValueResult"];
+      cost: components["schemas"]["CostResultV1"];
     };
     /** @description Pre-validation flags for a period, computed live and stored nowhere. */
     Anomalies: {
@@ -1832,6 +1994,12 @@ export interface components {
       cost: components["schemas"]["Money"] | null;
       tokens_in: number | null;
       tokens_out: number | null;
+      /** @description Input tokens read from a prompt cache, part of `tokens_in`; `null` when not sent. */
+      tokens_in_cache_read: number | null;
+      /** @description Input tokens written to the vendor's shorter-lived cache, part of `tokens_in`; `null` when not sent. */
+      tokens_in_cache_write: number | null;
+      /** @description Input tokens written to the vendor's longer-lived cache, part of `tokens_in`; `null` when not sent. */
+      tokens_in_cache_write_long: number | null;
       model: string | null;
       /** @description The key the event carried, as stored: as sent to `POST /v1/events`, trimmed by a CSV import. `null` when it carried none, or only whitespace. */
       client_key: string | null;
@@ -1844,6 +2012,8 @@ export interface components {
       client_id: components["schemas"]["Uuid"] | null;
       /** @description The name of the client in `client_id`, or `null` with it. */
       client_name: string | null;
+      /** @description How the event's cost was, or would be, reached under the price table at the time of the read, whether or not the event is attributed. An event of a published calculation can therefore show a basis other than the one its snapshot froze. `null` for an event outside the `model` category that carries neither a cost nor token counts. */
+      cost_basis: (components["schemas"]["CostBasis"] | (string & {})) | null;
     };
     /** @description The events behind a client's totals. The shared list envelope plus this list's own members. It is the one list that returns `total` on every request, and the one whose `page` and cursor are one offset with two spellings. */
     ClientEventList: {
@@ -1954,10 +2124,19 @@ export interface components {
       /** @description Free text, at most 2,000 characters. Absent or `null` is stored as `""`. */
       note?: string | null;
     };
-    /** @description The ROI result frozen when the calculation was created, never rewritten. It is served with the field names it was stored with. A change to its shape increments `snapshot_version`, and this spec describes every version still stored. Version 1 is the `RoiResult` shape. Every list is stored whole. When served, each list the live ROI read limits is put in the same order and limited the same way, and its count of omitted entries is added beside it, so a snapshot and a live read of the same data match. The frozen totals cover every entry. */
-    CalculationSnapshot: {
+    /** @description The ROI result frozen when the calculation was created, never rewritten. It is served with the field names it was stored with. A change to its shape increments `snapshot_version`, and this spec describes every version still stored: read `snapshot_version` first. Version 2 is the `RoiResult` shape, which every calculation created now stores. Version 1 is `RoiResultV1`, stored before the cost breakdown gained token lines per price tier and the coverage partition: its token rates are per 1,000 tokens, and its coverage counts `uncosted_model_events`. Every list is stored whole. When served, each list the live ROI read limits is put in the same order and limited the same way, and its count of omitted entries is added beside it, so a snapshot and a live read of the same data match. The frozen totals cover every entry. A later `snapshot_version` may be served without a new API version, as a new enum value may: a client must not fail on a version it does not know, and can rely only on `snapshot_version` in such a snapshot. */
+    CalculationSnapshot:
+      | components["schemas"]["CalculationSnapshotV1"]
+      | components["schemas"]["CalculationSnapshotV2"];
+    /** @description A calculation snapshot stored before `snapshot_version` 2. */
+    CalculationSnapshotV1: {
       /** @constant */
       snapshot_version: 1;
+    } & components["schemas"]["RoiResultV1"];
+    /** @description A calculation snapshot in the current `RoiResult` shape. */
+    CalculationSnapshotV2: {
+      /** @constant */
+      snapshot_version: 2;
     } & components["schemas"]["RoiResult"];
     /** @description A calculation: a client's ROI for one ended period, frozen for validation and publication. */
     Calculation: {
@@ -2038,7 +2217,7 @@ export interface components {
       letterhead_workspace_name: string;
       /** @description Free text, `""` when empty. */
       note: string;
-      /** @description In the order the calculation's coverage produced them. At most 12: each kind appears at most once, and `no_value_model` never appears beside the six findings about value it replaces. */
+      /** @description In the order the calculation's coverage produced them. At most 13: each kind appears at most once, and `no_value_model` never appears beside the six findings about value it replaces. */
       disclosures: components["schemas"]["Disclosure"][];
       /** @description The link token, once shared. `null` before the report is shared. */
       share_token: string | null;
@@ -2095,15 +2274,18 @@ export interface components {
       workspace_name: string;
       /** @description Free text, `""` when empty. */
       note: string;
-      /** @description The included findings only, in report order. At most 12: each kind appears at most once, and `no_value_model` never appears beside the six findings about value it replaces. */
+      /** @description The included findings only, in report order. At most 13: each kind appears at most once, and `no_value_model` never appears beside the six findings about value it replaces. */
       disclosures: components["schemas"]["Disclosure"][];
       period: components["schemas"]["Period"];
       currency: components["schemas"]["Currency"];
       minor_units: components["schemas"]["MinorUnits"];
       /** @description The calculation's snapshot, narrowed to what a recipient sees. */
       snapshot: {
-        /** @constant */
-        snapshot_version: 1;
+        /**
+         * @description The version of the calculation snapshot this was narrowed from. The members here are the same in both versions. A later version may be served without a new API version: a client must not fail on a version it does not know.
+         * @enum {integer}
+         */
+        snapshot_version: 1 | 2 | (number & {});
         currency: components["schemas"]["Currency"];
         minor_units: components["schemas"]["MinorUnits"];
         period: components["schemas"]["Period"];
@@ -2143,6 +2325,26 @@ export interface components {
       reason:
         | (components["schemas"]["PortfolioExclusionReason"] | (string & {}))
         | null;
+    };
+    /** @description What the counted clients' calculations for the month record about cost they could not see or estimated: the same calculations the totals sum. */
+    DashboardCostCoverage: {
+      /** @description Model events valued from their token counts at the price table, so estimated, summed over the counted clients' calculations. */
+      token_valued_events: number;
+      /** @description Models whose events the price table could not value, grouped across the calculations by model compared case-insensitively after trimming, whatever the reason, with their events summed. By `events`, largest first, then by model compared by Unicode code point. At most 100: `unpriceable_models_omitted` counts the rest. */
+      unpriceable_models: {
+        model: string;
+        events: number;
+      }[];
+      /** @description How many models `unpriceable_models` leaves out, `0` when it lists every one. */
+      unpriceable_models_omitted: number;
+      /** @description The events of every unpriceable model, listed or not. */
+      unpriceable_events: number;
+      /** @description Model events with no cost and either no token counts or no model, which add nothing to the cost. Only calculations counted in `recorded` record them. */
+      uncosted_events: number;
+      /** @description Events outside the `model` category that carried a cost or token counts, which never count toward cost. Only calculations counted in `recorded` record them. */
+      outside_model_events: number;
+      /** @description How many of the `counted` clients' calculations record `uncosted_events` and `outside_model_events`. A calculation whose snapshot is at `snapshot_version` 1 records neither. Each of its model events with no cost is in exactly one of two places, token counts or not: in `token_valued_events` when the price table held its model, where an event with no token counts adds 0 to the cost, and otherwise in `unpriceable_models` and `unpriceable_events`, where an event with no model is listed under the model `""`. */
+      recorded: number;
     };
     /** @description The workspace's published figures for one month. `GET /v1/dashboard`, which returns it, and `GET /v1/dashboard/renewals` are expected to change shape before `/v1` is declared stable. */
     Dashboard: {
@@ -2201,6 +2403,7 @@ export interface components {
       }[];
       /** @description How many charges `unallocated_charges` leaves out, `0` when it lists every one. */
       unallocated_charges_omitted: number;
+      cost_coverage: components["schemas"]["DashboardCostCoverage"];
       onboarding: {
         has_client: boolean;
         has_assigned_agent: boolean;
@@ -2280,10 +2483,16 @@ export interface components {
       quantity?: number | null;
       /** @description In `currency`, or the workspace currency. Its magnitude is below 100,000,000, with at most 6 decimal places; more is refused with `too_precise`. May be negative: a vendor credit. */
       cost?: components["schemas"]["Money"] | null;
-      /** @description A negative count is refused with `out_of_range`. */
+      /** @description Every input token, cached or not. A negative count is refused with `out_of_range`. It must be at least the sum of the three cache counts, which are parts of it; less is refused with `out_of_range`. The rest of it is uncached input. */
       tokens_in?: number | null;
       /** @description A negative count is refused with `out_of_range`. */
       tokens_out?: number | null;
+      /** @description Input tokens read from a prompt cache. Part of `tokens_in`, not added to it; absent or `null` means 0. A negative count is refused with `out_of_range`. A count sent without `tokens_in`, 0 included, refuses `tokens_in` with `required`. */
+      tokens_in_cache_read?: number | null;
+      /** @description Input tokens written to the vendor's shorter-lived cache, such as a 5-minute or 30-minute cache. Part of `tokens_in`, not added to it; absent or `null` means 0. A negative count is refused with `out_of_range`. A count sent without `tokens_in`, 0 included, refuses `tokens_in` with `required`. */
+      tokens_in_cache_write?: number | null;
+      /** @description Input tokens written to the vendor's longer-lived cache, such as a 1-hour or 12-hour cache. Part of `tokens_in`, not added to it; absent or `null` means 0. A negative count is refused with `out_of_range`. A count sent without `tokens_in`, 0 included, refuses `tokens_in` with `required`. */
+      tokens_in_cache_write_long?: number | null;
       /** @description The model the agent invoked. The price table is keyed by it. At most 200 characters, counted as sent; more is refused with `too_long`. */
       model?: string | null;
       /** @description The currency of `cost`. Absent means the workspace currency. A different currency is refused with `currency_mismatch`, never converted. */
@@ -2320,7 +2529,7 @@ export interface components {
       /** @description Whether `errors` omits any problem: a rejected row had more than 20, or the 1,000,000-byte limit left entries out. The counts always cover the whole batch. */
       errors_truncated: boolean;
     };
-    /** @description How a CSV file maps onto canonical events. Each row's mapped values are held to the rules of `EventInput`. A `cost` with more than 6 decimal places is refused with `too_precise`, as on ingest. A `quantity` or `cost` cell must be a decimal number, `^[+-]?[0-9]+(\.[0-9]+)?([eE][+-]?[0-9]+)?$` after trimming, and a `tokens_in` or `tokens_out` cell an integer, `^[+-]?[0-9]+$`; anything else, hexadecimal, underscores, `Inf` and `NaN` included, is refused with `invalid_format`. An empty cell is not provided. An empty `currency` cell declares no currency. An `event_id`, `agent_key`, `client_key`, `event_type`, `outcome_type` or `model` value holds at most 200 characters, as on ingest. A cell is counted after trimming, and a constant as given. A longer value refuses its row with `too_long` at its column, or with a `null` column for a constant. A cell bound to `event_id`, `agent_key`, `client_key`, `category`, `event_type`, `outcome_type` or `model` that is not valid UTF-8 refuses its row with `invalid_format` at its column, as one holding U+0000 does. */
+    /** @description How a CSV file maps onto canonical events. Each row's mapped values are held to the rules of `EventInput`. A `cost` with more than 6 decimal places is refused with `too_precise`, as on ingest. A `quantity` or `cost` cell must be a decimal number, `^[+-]?[0-9]+(\.[0-9]+)?([eE][+-]?[0-9]+)?$` after trimming, and a token count cell, `tokens_in`, `tokens_out` or a cache count, an integer, `^[+-]?[0-9]+$`; anything else, hexadecimal, underscores, `Inf` and `NaN` included, is refused with `invalid_format`. An empty cell is not provided. An empty `currency` cell declares no currency. An `event_id`, `agent_key`, `client_key`, `event_type`, `outcome_type` or `model` value holds at most 200 characters, as on ingest. A cell is counted after trimming, and a constant as given. A longer value refuses its row with `too_long` at its column, or with a `null` column for a constant. A cell bound to `event_id`, `agent_key`, `client_key`, `category`, `event_type`, `outcome_type` or `model` that is not valid UTF-8 refuses its row with `invalid_format` at its column, as one holding U+0000 does. */
     ImportMapping: {
       /** @description Canonical field name to the file's column name. `timestamp`, `agent_key`, `event_type` and `category` must each be bound here or in `constants`. A column name is at most 256 bytes of UTF-8; a longer one is refused with `too_long` at its member. `maxLength` counts characters, so the server's byte limit is the tighter. */
       columns?: {
@@ -2371,16 +2580,19 @@ export interface components {
       cost: components["schemas"]["Money"] | null;
       tokens_in: number | null;
       tokens_out: number | null;
+      tokens_in_cache_read: number | null;
+      tokens_in_cache_write: number | null;
+      tokens_in_cache_write_long: number | null;
       model: string | null;
       currency: components["schemas"]["Currency"] | null;
       metadata: Record<string, unknown> | null;
     };
-    /** @description One of the first 20 data rows. A valid row has its `event` and `errors` `[]`; a rejected row has `event` `null` and 1 to 13 `errors`. */
+    /** @description One of the first 20 data rows. A valid row has its `event` and `errors` `[]`; a rejected row has `event` `null` and 1 to 16 `errors`. */
     PreviewRow: {
       /** @description The one-based line number, counting the header. */
       row: number;
       event: components["schemas"]["PreviewEvent"] | null;
-      /** @description The row's problems, in the order the row's entries take in the response's `errors`. `[]` for a valid row. At most 13: one for each field a mapping can bind. */
+      /** @description The row's problems, in the order the row's entries take in the response's `errors`. `[]` for a valid row. At most 16: one for each field a mapping can bind. */
       errors: components["schemas"]["ImportRowError"][];
     };
     /** @description What committing the file would do. Nothing is written. */
@@ -2391,7 +2603,7 @@ export interface components {
       rejected: number;
       /** @description The first 20 data rows, in file order, broken rows included. */
       preview: components["schemas"]["PreviewRow"][];
-      /** @description One entry per problem, ascending by `row`. A row's entries follow the order its checks run: first whether the record can be read as CSV, then each field's cell and rules in field order, then the attribution guard. A row that fails one check is not checked by the later ones. At most 1,000 in all: the first 1,000 in that order, which may end partway through a row. A CSV row has at most 13 entries, one for each field a mapping can bind. */
+      /** @description One entry per problem, ascending by `row`. A row's entries follow the order its checks run: first whether the record can be read as CSV, then each field's cell and rules in field order, then the attribution guard. A row that fails one check is not checked by the later ones. At most 1,000 in all: the first 1,000 in that order, which may end partway through a row. A CSV row has at most 16 entries, one for each field a mapping can bind. */
       errors: components["schemas"]["ImportRowError"][];
       /** @description Whether `errors` omits any problem because of the 1,000 cap. The counts always cover the whole file. */
       errors_truncated: boolean;
@@ -3383,7 +3595,7 @@ export interface operations {
            *       "currency": "JPY",
            *       "minor_units": 0,
            *       "snapshot": {
-           *         "snapshot_version": 1,
+           *         "snapshot_version": 2,
            *         "currency": "JPY",
            *         "minor_units": 0,
            *         "period": {
@@ -3542,13 +3754,17 @@ export interface operations {
            *           "cost": null,
            *           "tokens_in": null,
            *           "tokens_out": null,
+           *           "tokens_in_cache_read": null,
+           *           "tokens_in_cache_write": null,
+           *           "tokens_in_cache_write_long": null,
            *           "model": null,
            *           "client_key": "acme",
            *           "source": "api",
            *           "created_at": "2026-08-30T03:12:46.102Z",
            *           "import_batch_id": null,
            *           "client_id": "6f1c2d3e-4b5a-4c6d-8e7f-90a1b2c3d4e5",
-           *           "client_name": "Acme Logistics"
+           *           "client_name": "Acme Logistics",
+           *           "cost_basis": null
            *         }
            *       ],
            *       "has_more": false,
@@ -3597,6 +3813,7 @@ export interface operations {
          *           "event_type": "completion",
          *           "model": "gpt-4o",
          *           "tokens_in": 1840,
+         *           "tokens_in_cache_read": 1024,
          *           "tokens_out": 312,
          *           "cost": 0.3683,
          *           "currency": "JPY",
@@ -3829,13 +4046,17 @@ export interface operations {
            *           "cost": 0.3683,
            *           "tokens_in": 1840,
            *           "tokens_out": 312,
+           *           "tokens_in_cache_read": null,
+           *           "tokens_in_cache_write": null,
+           *           "tokens_in_cache_write_long": null,
            *           "model": "gpt-4o",
            *           "client_key": null,
            *           "source": "api",
            *           "created_at": "2026-08-31T05:02:02.481Z",
            *           "import_batch_id": null,
            *           "client_id": "6f1c2d3e-4b5a-4c6d-8e7f-90a1b2c3d4e5",
-           *           "client_name": "Acme Logistics"
+           *           "client_name": "Acme Logistics",
+           *           "cost_basis": "sent"
            *         }
            *       ],
            *       "has_more": false,
@@ -3915,6 +4136,9 @@ export interface operations {
            *             "cost": 0.3683,
            *             "tokens_in": null,
            *             "tokens_out": null,
+           *             "tokens_in_cache_read": null,
+           *             "tokens_in_cache_write": null,
+           *             "tokens_in_cache_write_long": null,
            *             "model": null,
            *             "currency": "JPY",
            *             "metadata": null
@@ -5301,11 +5525,18 @@ export interface operations {
            *       "token_lines": [
            *         {
            *           "model": "gpt-4o",
+           *           "prompt_tokens_over": null,
            *           "events": 220,
-           *           "tokens_in": 410000,
-           *           "tokens_out": 95000,
-           *           "in_rate": 0.375,
-           *           "out_rate": 1.5,
+           *           "tokens_in": 4000000,
+           *           "tokens_in_cache_read": 0,
+           *           "tokens_in_cache_write": 0,
+           *           "tokens_in_cache_write_long": 0,
+           *           "tokens_out": 1000000,
+           *           "input_per_million": 400,
+           *           "output_per_million": 1500,
+           *           "cache_read_per_million": null,
+           *           "cache_write_per_million": null,
+           *           "cache_write_long_per_million": null,
            *           "total": 3100
            *         }
            *       ],
@@ -5321,10 +5552,15 @@ export interface operations {
            *       ],
            *       "agent_lines_omitted": 0,
            *       "coverage": {
-           *         "uncosted_model_events": 220,
+           *         "model_events": 260,
+           *         "billed_events": 40,
            *         "unpriceable_models": [],
            *         "unpriceable_models_omitted": 0,
            *         "token_valued_events": 220,
+           *         "unpriceable_events": 0,
+           *         "no_model_events": 0,
+           *         "untokened_events": 0,
+           *         "outside_model_events": 0,
            *         "unattributed_line_items": [],
            *         "unattributed_line_items_omitted": 0,
            *         "partially_covered_line_items": [],
@@ -5452,11 +5688,18 @@ export interface operations {
            *         "token_lines": [
            *           {
            *             "model": "gpt-4o",
+           *             "prompt_tokens_over": null,
            *             "events": 220,
-           *             "tokens_in": 410000,
-           *             "tokens_out": 95000,
-           *             "in_rate": 0.375,
-           *             "out_rate": 1.5,
+           *             "tokens_in": 4000000,
+           *             "tokens_in_cache_read": 0,
+           *             "tokens_in_cache_write": 0,
+           *             "tokens_in_cache_write_long": 0,
+           *             "tokens_out": 1000000,
+           *             "input_per_million": 400,
+           *             "output_per_million": 1500,
+           *             "cache_read_per_million": null,
+           *             "cache_write_per_million": null,
+           *             "cache_write_long_per_million": null,
            *             "total": 3100
            *           }
            *         ],
@@ -5472,10 +5715,15 @@ export interface operations {
            *         ],
            *         "agent_lines_omitted": 0,
            *         "coverage": {
-           *           "uncosted_model_events": 220,
+           *           "model_events": 260,
+           *           "billed_events": 40,
            *           "unpriceable_models": [],
            *           "unpriceable_models_omitted": 0,
            *           "token_valued_events": 220,
+           *           "unpriceable_events": 0,
+           *           "no_model_events": 0,
+           *           "untokened_events": 0,
+           *           "outside_model_events": 0,
            *           "unattributed_line_items": [],
            *           "unattributed_line_items_omitted": 0,
            *           "partially_covered_line_items": [],
@@ -5570,13 +5818,17 @@ export interface operations {
            *           "cost": null,
            *           "tokens_in": null,
            *           "tokens_out": null,
+           *           "tokens_in_cache_read": null,
+           *           "tokens_in_cache_write": null,
+           *           "tokens_in_cache_write_long": null,
            *           "model": null,
            *           "client_key": "acme",
            *           "source": "api",
            *           "created_at": "2026-08-14T03:12:46.102Z",
            *           "import_batch_id": null,
            *           "client_id": "6f1c2d3e-4b5a-4c6d-8e7f-90a1b2c3d4e5",
-           *           "client_name": "Acme Logistics"
+           *           "client_name": "Acme Logistics",
+           *           "cost_basis": null
            *         },
            *         {
            *           "id": "9007199254740992",
@@ -5590,13 +5842,17 @@ export interface operations {
            *           "cost": 0.3683,
            *           "tokens_in": 1840,
            *           "tokens_out": 312,
+           *           "tokens_in_cache_read": null,
+           *           "tokens_in_cache_write": null,
+           *           "tokens_in_cache_write_long": null,
            *           "model": "gpt-4o",
            *           "client_key": null,
            *           "source": "csv",
            *           "created_at": "2026-09-01T00:20:00Z",
            *           "import_batch_id": "4d3c2b1a-0f9e-4d8c-b7a6-5f4e3d2c1b0a",
            *           "client_id": "6f1c2d3e-4b5a-4c6d-8e7f-90a1b2c3d4e5",
-           *           "client_name": "Acme Logistics"
+           *           "client_name": "Acme Logistics",
+           *           "cost_basis": "sent"
            *         }
            *       ],
            *       "has_more": false,
@@ -5761,7 +6017,7 @@ export interface operations {
            *       "validated_at": null,
            *       "published_at": null,
            *       "snapshot": {
-           *         "snapshot_version": 1,
+           *         "snapshot_version": 2,
            *         "client_id": "6f1c2d3e-4b5a-4c6d-8e7f-90a1b2c3d4e5",
            *         "currency": "JPY",
            *         "minor_units": 0,
@@ -5833,11 +6089,18 @@ export interface operations {
            *           "token_lines": [
            *             {
            *               "model": "gpt-4o",
+           *               "prompt_tokens_over": null,
            *               "events": 220,
-           *               "tokens_in": 410000,
-           *               "tokens_out": 95000,
-           *               "in_rate": 0.375,
-           *               "out_rate": 1.5,
+           *               "tokens_in": 4000000,
+           *               "tokens_in_cache_read": 0,
+           *               "tokens_in_cache_write": 0,
+           *               "tokens_in_cache_write_long": 0,
+           *               "tokens_out": 1000000,
+           *               "input_per_million": 400,
+           *               "output_per_million": 1500,
+           *               "cache_read_per_million": null,
+           *               "cache_write_per_million": null,
+           *               "cache_write_long_per_million": null,
            *               "total": 3100
            *             }
            *           ],
@@ -5853,10 +6116,15 @@ export interface operations {
            *           ],
            *           "agent_lines_omitted": 0,
            *           "coverage": {
-           *             "uncosted_model_events": 220,
+           *             "model_events": 260,
+           *             "billed_events": 40,
            *             "unpriceable_models": [],
            *             "unpriceable_models_omitted": 0,
            *             "token_valued_events": 220,
+           *             "unpriceable_events": 0,
+           *             "no_model_events": 0,
+           *             "untokened_events": 0,
+           *             "outside_model_events": 0,
            *             "unattributed_line_items": [],
            *             "unattributed_line_items_omitted": 0,
            *             "partially_covered_line_items": [],
@@ -6896,17 +7164,34 @@ export interface operations {
         content: {
           /**
            * @example {
-           *       "currency": "JPY",
+           *       "currency": "USD",
            *       "models": [
            *         {
-           *           "model": "claude-sonnet",
-           *           "input_per_1k": 0.45,
-           *           "output_per_1k": 2.25
+           *           "model": "claude-haiku-5-5",
+           *           "input_per_million": 0.1,
+           *           "output_per_million": 0.5,
+           *           "cache_read_per_million": 0.01,
+           *           "cache_write_per_million": 0.125,
+           *           "cache_write_long_per_million": 0.2,
+           *           "tiers": [
+           *             {
+           *               "prompt_tokens_over": 100000,
+           *               "input_per_million": 0.5,
+           *               "output_per_million": 2.5,
+           *               "cache_read_per_million": 0.05,
+           *               "cache_write_per_million": 0.625,
+           *               "cache_write_long_per_million": 1
+           *             }
+           *           ]
            *         },
            *         {
-           *           "model": "gpt-4o",
-           *           "input_per_1k": 0.375,
-           *           "output_per_1k": 1.5
+           *           "model": "claude-sonnet-5-5",
+           *           "input_per_million": 2,
+           *           "output_per_million": 10,
+           *           "cache_read_per_million": 0.1,
+           *           "cache_write_per_million": 2.5,
+           *           "cache_write_long_per_million": 4,
+           *           "tiers": []
            *         }
            *       ]
            *     }
@@ -6936,14 +7221,31 @@ export interface operations {
          * @example {
          *       "models": [
          *         {
-         *           "model": "claude-sonnet",
-         *           "input_per_1k": 0.45,
-         *           "output_per_1k": 2.25
+         *           "model": "claude-haiku-5-5",
+         *           "input_per_million": 0.1,
+         *           "output_per_million": 0.5,
+         *           "cache_read_per_million": 0.01,
+         *           "cache_write_per_million": 0.125,
+         *           "cache_write_long_per_million": 0.2,
+         *           "tiers": [
+         *             {
+         *               "prompt_tokens_over": 100000,
+         *               "input_per_million": 0.5,
+         *               "output_per_million": 2.5,
+         *               "cache_read_per_million": 0.05,
+         *               "cache_write_per_million": 0.625,
+         *               "cache_write_long_per_million": 1
+         *             }
+         *           ]
          *         },
          *         {
-         *           "model": "gpt-4o",
-         *           "input_per_1k": 0.375,
-         *           "output_per_1k": 1.5
+         *           "model": "claude-sonnet-5-5",
+         *           "input_per_million": 2,
+         *           "output_per_million": 10,
+         *           "cache_read_per_million": 0.1,
+         *           "cache_write_per_million": 2.5,
+         *           "cache_write_long_per_million": 4,
+         *           "tiers": []
          *         }
          *       ]
          *     }
@@ -6963,17 +7265,34 @@ export interface operations {
         content: {
           /**
            * @example {
-           *       "currency": "JPY",
+           *       "currency": "USD",
            *       "models": [
            *         {
-           *           "model": "claude-sonnet",
-           *           "input_per_1k": 0.45,
-           *           "output_per_1k": 2.25
+           *           "model": "claude-haiku-5-5",
+           *           "input_per_million": 0.1,
+           *           "output_per_million": 0.5,
+           *           "cache_read_per_million": 0.01,
+           *           "cache_write_per_million": 0.125,
+           *           "cache_write_long_per_million": 0.2,
+           *           "tiers": [
+           *             {
+           *               "prompt_tokens_over": 100000,
+           *               "input_per_million": 0.5,
+           *               "output_per_million": 2.5,
+           *               "cache_read_per_million": 0.05,
+           *               "cache_write_per_million": 0.625,
+           *               "cache_write_long_per_million": 1
+           *             }
+           *           ]
            *         },
            *         {
-           *           "model": "gpt-4o",
-           *           "input_per_1k": 0.375,
-           *           "output_per_1k": 1.5
+           *           "model": "claude-sonnet-5-5",
+           *           "input_per_million": 2,
+           *           "output_per_million": 10,
+           *           "cache_read_per_million": 0.1,
+           *           "cache_write_per_million": 2.5,
+           *           "cache_write_long_per_million": 4,
+           *           "tiers": []
            *         }
            *       ]
            *     }
@@ -7125,7 +7444,7 @@ export interface operations {
            *       "validated_at": "2026-09-02T00:40:00Z",
            *       "published_at": "2026-09-02T00:45:00Z",
            *       "snapshot": {
-           *         "snapshot_version": 1,
+           *         "snapshot_version": 2,
            *         "client_id": "6f1c2d3e-4b5a-4c6d-8e7f-90a1b2c3d4e5",
            *         "currency": "JPY",
            *         "minor_units": 0,
@@ -7197,11 +7516,18 @@ export interface operations {
            *           "token_lines": [
            *             {
            *               "model": "gpt-4o",
+           *               "prompt_tokens_over": null,
            *               "events": 220,
-           *               "tokens_in": 410000,
-           *               "tokens_out": 95000,
-           *               "in_rate": 0.375,
-           *               "out_rate": 1.5,
+           *               "tokens_in": 4000000,
+           *               "tokens_in_cache_read": 0,
+           *               "tokens_in_cache_write": 0,
+           *               "tokens_in_cache_write_long": 0,
+           *               "tokens_out": 1000000,
+           *               "input_per_million": 400,
+           *               "output_per_million": 1500,
+           *               "cache_read_per_million": null,
+           *               "cache_write_per_million": null,
+           *               "cache_write_long_per_million": null,
            *               "total": 3100
            *             }
            *           ],
@@ -7217,10 +7543,15 @@ export interface operations {
            *           ],
            *           "agent_lines_omitted": 0,
            *           "coverage": {
-           *             "uncosted_model_events": 220,
+           *             "model_events": 260,
+           *             "billed_events": 40,
            *             "unpriceable_models": [],
            *             "unpriceable_models_omitted": 0,
            *             "token_valued_events": 220,
+           *             "unpriceable_events": 0,
+           *             "no_model_events": 0,
+           *             "untokened_events": 0,
+           *             "outside_model_events": 0,
            *             "unattributed_line_items": [],
            *             "unattributed_line_items_omitted": 0,
            *             "partially_covered_line_items": [],
@@ -7363,7 +7694,7 @@ export interface operations {
            *       "validated_at": "2026-09-02T00:40:00Z",
            *       "published_at": null,
            *       "snapshot": {
-           *         "snapshot_version": 1,
+           *         "snapshot_version": 2,
            *         "client_id": "6f1c2d3e-4b5a-4c6d-8e7f-90a1b2c3d4e5",
            *         "currency": "JPY",
            *         "minor_units": 0,
@@ -7435,11 +7766,18 @@ export interface operations {
            *           "token_lines": [
            *             {
            *               "model": "gpt-4o",
+           *               "prompt_tokens_over": null,
            *               "events": 220,
-           *               "tokens_in": 410000,
-           *               "tokens_out": 95000,
-           *               "in_rate": 0.375,
-           *               "out_rate": 1.5,
+           *               "tokens_in": 4000000,
+           *               "tokens_in_cache_read": 0,
+           *               "tokens_in_cache_write": 0,
+           *               "tokens_in_cache_write_long": 0,
+           *               "tokens_out": 1000000,
+           *               "input_per_million": 400,
+           *               "output_per_million": 1500,
+           *               "cache_read_per_million": null,
+           *               "cache_write_per_million": null,
+           *               "cache_write_long_per_million": null,
            *               "total": 3100
            *             }
            *           ],
@@ -7455,10 +7793,15 @@ export interface operations {
            *           ],
            *           "agent_lines_omitted": 0,
            *           "coverage": {
-           *             "uncosted_model_events": 220,
+           *             "model_events": 260,
+           *             "billed_events": 40,
            *             "unpriceable_models": [],
            *             "unpriceable_models_omitted": 0,
            *             "token_valued_events": 220,
+           *             "unpriceable_events": 0,
+           *             "no_model_events": 0,
+           *             "untokened_events": 0,
+           *             "outside_model_events": 0,
            *             "unattributed_line_items": [],
            *             "unattributed_line_items_omitted": 0,
            *             "partially_covered_line_items": [],
@@ -7554,7 +7897,7 @@ export interface operations {
            *       "validated_at": "2026-09-02T00:40:00Z",
            *       "published_at": "2026-09-02T00:45:00Z",
            *       "snapshot": {
-           *         "snapshot_version": 1,
+           *         "snapshot_version": 2,
            *         "client_id": "6f1c2d3e-4b5a-4c6d-8e7f-90a1b2c3d4e5",
            *         "currency": "JPY",
            *         "minor_units": 0,
@@ -7626,11 +7969,18 @@ export interface operations {
            *           "token_lines": [
            *             {
            *               "model": "gpt-4o",
+           *               "prompt_tokens_over": null,
            *               "events": 220,
-           *               "tokens_in": 410000,
-           *               "tokens_out": 95000,
-           *               "in_rate": 0.375,
-           *               "out_rate": 1.5,
+           *               "tokens_in": 4000000,
+           *               "tokens_in_cache_read": 0,
+           *               "tokens_in_cache_write": 0,
+           *               "tokens_in_cache_write_long": 0,
+           *               "tokens_out": 1000000,
+           *               "input_per_million": 400,
+           *               "output_per_million": 1500,
+           *               "cache_read_per_million": null,
+           *               "cache_write_per_million": null,
+           *               "cache_write_long_per_million": null,
            *               "total": 3100
            *             }
            *           ],
@@ -7646,10 +7996,15 @@ export interface operations {
            *           ],
            *           "agent_lines_omitted": 0,
            *           "coverage": {
-           *             "uncosted_model_events": 220,
+           *             "model_events": 260,
+           *             "billed_events": 40,
            *             "unpriceable_models": [],
            *             "unpriceable_models_omitted": 0,
            *             "token_valued_events": 220,
+           *             "unpriceable_events": 0,
+           *             "no_model_events": 0,
+           *             "untokened_events": 0,
+           *             "outside_model_events": 0,
            *             "unattributed_line_items": [],
            *             "unattributed_line_items_omitted": 0,
            *             "partially_covered_line_items": [],
@@ -7744,7 +8099,7 @@ export interface operations {
            *       "validated_at": null,
            *       "published_at": null,
            *       "snapshot": {
-           *         "snapshot_version": 1,
+           *         "snapshot_version": 2,
            *         "client_id": "6f1c2d3e-4b5a-4c6d-8e7f-90a1b2c3d4e5",
            *         "currency": "JPY",
            *         "minor_units": 0,
@@ -7816,11 +8171,18 @@ export interface operations {
            *           "token_lines": [
            *             {
            *               "model": "gpt-4o",
+           *               "prompt_tokens_over": null,
            *               "events": 220,
-           *               "tokens_in": 410000,
-           *               "tokens_out": 95000,
-           *               "in_rate": 0.375,
-           *               "out_rate": 1.5,
+           *               "tokens_in": 4000000,
+           *               "tokens_in_cache_read": 0,
+           *               "tokens_in_cache_write": 0,
+           *               "tokens_in_cache_write_long": 0,
+           *               "tokens_out": 1000000,
+           *               "input_per_million": 400,
+           *               "output_per_million": 1500,
+           *               "cache_read_per_million": null,
+           *               "cache_write_per_million": null,
+           *               "cache_write_long_per_million": null,
            *               "total": 3100
            *             }
            *           ],
@@ -7836,10 +8198,15 @@ export interface operations {
            *           ],
            *           "agent_lines_omitted": 0,
            *           "coverage": {
-           *             "uncosted_model_events": 220,
+           *             "model_events": 260,
+           *             "billed_events": 40,
            *             "unpriceable_models": [],
            *             "unpriceable_models_omitted": 0,
            *             "token_valued_events": 220,
+           *             "unpriceable_events": 0,
+           *             "no_model_events": 0,
+           *             "untokened_events": 0,
+           *             "outside_model_events": 0,
            *             "unattributed_line_items": [],
            *             "unattributed_line_items_omitted": 0,
            *             "partially_covered_line_items": [],
@@ -8235,7 +8602,7 @@ export interface operations {
            *         "currency": "JPY",
            *         "minor_units": 0,
            *         "snapshot": {
-           *           "snapshot_version": 1,
+           *           "snapshot_version": 2,
            *           "currency": "JPY",
            *           "minor_units": 0,
            *           "period": {
@@ -8813,6 +9180,15 @@ export interface operations {
            *       "unpriced_outcome_types_omitted": 0,
            *       "unallocated_charges": [],
            *       "unallocated_charges_omitted": 0,
+           *       "cost_coverage": {
+           *         "token_valued_events": 220,
+           *         "unpriceable_models": [],
+           *         "unpriceable_models_omitted": 0,
+           *         "unpriceable_events": 0,
+           *         "uncosted_events": 0,
+           *         "outside_model_events": 0,
+           *         "recorded": 1
+           *       },
            *       "onboarding": {
            *         "has_client": true,
            *         "has_assigned_agent": true,

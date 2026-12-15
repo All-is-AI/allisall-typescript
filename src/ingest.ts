@@ -75,6 +75,9 @@ const NUMERIC_MEMBERS = new Set([
   "cost",
   "tokens_in",
   "tokens_out",
+  "tokens_in_cache_read",
+  "tokens_in_cache_write",
+  "tokens_in_cache_write_long",
 ]);
 
 function encodeMember(
